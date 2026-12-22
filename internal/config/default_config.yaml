@@ -1,5 +1,6 @@
-# mrp 反向代理路由配置（仅 HTTP/HTTPS 反向代理；CONNECT 隧道与 SOCKS5 字节透传不经路由表）
+# mrp 反向代理路由配置
 #
+# 仅支持 HTTP/HTTPS 反向代理，不提供 TCP/UDP 端口转发；CONNECT 隧道与 SOCKS5 字节透传不经路由表。
 # 字段分三类：匹配请求 / 篡改请求 / 覆写响应。
 #
 # servers:
@@ -28,9 +29,10 @@
 #       - prefix: /
 #         upstream: http://127.0.0.1:9000
 #   - domain: "*"                  # 【匹配请求】匹配任意域名
-# nameservers:                     # 【DNS 解析】上游 DNS，省略用系统 DNS
+# nameservers:                     # 【DNS 解析】DNS 列表（裸 IP 或 host:port），按序故障切换，默认按系统 DNS 解析
 #   - "114.114.114.114"
 #   - "223.5.5.5"
+#   - "[2001:4860:4860::8888]:5353"
 
 servers: []
 nameservers:
