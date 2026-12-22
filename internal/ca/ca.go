@@ -1,19 +1,23 @@
 package ca
 
 import (
+	"bytes"
 	"crypto"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"mrp/internal/cache"
@@ -23,11 +27,16 @@ import (
 )
 
 const (
-	certTTL        = 24 * time.Hour
-	maxCachedCerts = 512
+	certTTL             = 24 * time.Hour
+	certRenewBefore     = time.Hour // 缓存比证书提前 1 小时到期，留出续签余量，避免发出临近或刚过期的证书
+	maxCachedCerts      = 512
+	sessionResumeMargin = 5 * time.Minute // 恢复会话时，若绑定证书已过期或距过期不足此余量，则不再恢复
 )
 
 var serialLimit = new(big.Int).Lsh(big.NewInt(1), 128)
+
+// validityTag 标识 SessionState.Extra 中由本模块写入的“绑定证书到期时刻”条目：mrp + 版本号，避免与其他层冲突。
+var validityTag = []byte{'m', 'r', 'p', 0x01}
 
 // Authority 按握手目标名（SNI 或构造的 hello）用持有的 CA 现场签发服务端证书，结果按域名缓存。
 type Authority struct {
@@ -35,13 +44,17 @@ type Authority struct {
 	key      crypto.Signer
 	cache    *cache.Cache[*tls.Certificate]
 	inflight singleflight.Group[*tls.Certificate]
+
+	cipherOnce sync.Once
+	cipher     *sessionCipher
+	cipherErr  error
 }
 
 func New(cert *x509.Certificate, key crypto.Signer) *Authority {
 	return &Authority{
 		cert:  cert,
 		key:   key,
-		cache: cache.New[*tls.Certificate](maxCachedCerts, certTTL),
+		cache: cache.New[*tls.Certificate](maxCachedCerts, certTTL-certRenewBefore),
 	}
 }
 
@@ -105,10 +118,73 @@ func (a *Authority) sign(serverName string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
 	return &tls.Certificate{
 		Certificate: [][]byte{der, a.cert.Raw},
 		PrivateKey:  priv,
+		Leaf:        leaf,
 	}, nil
+}
+
+// certNotAfter 返回缓存中该域名证书的到期时刻，供会话票证绑定证书有效期使用。
+func (a *Authority) certNotAfter(serverName string) (time.Time, bool) {
+	cert, ok := a.cache.Get(serverName)
+	if !ok || cert.Leaf == nil {
+		return time.Time{}, false
+	}
+	return cert.Leaf.NotAfter, true
+}
+
+// ticketCipher 惰性构建票证加解密器：New 无法返回错误，故把可能失败的初始化推迟到首次使用并把错误向上返回，避免 panic。
+func (a *Authority) ticketCipher() (*sessionCipher, error) {
+	a.cipherOnce.Do(func() {
+		a.cipher, a.cipherErr = newSessionCipher()
+	})
+	return a.cipher, a.cipherErr
+}
+
+// wrapSession 完整握手后把会话状态连同所用证书的到期时刻一起加密成票证；取不到证书到期时刻则写 0，令后续不再恢复。
+func (a *Authority) wrapSession(cs tls.ConnectionState, ss *tls.SessionState) ([]byte, error) {
+	c, err := a.ticketCipher()
+	if err != nil {
+		return nil, err
+	}
+	notAfter := time.Time{}
+	if name := netutil.NormalizeDomain(cs.ServerName); name != "" {
+		if na, ok := a.certNotAfter(name); ok {
+			notAfter = na
+		}
+	}
+	setValidity(ss, notAfter)
+	plain, err := ss.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	return c.seal(plain)
+}
+
+// unwrapSession 解票证并校验绑定证书仍有效：证书过期、临期或无法识别时返回 (nil, nil) 走完整握手，绝不恢复过期证书会话。
+func (a *Authority) unwrapSession(identity []byte, _ tls.ConnectionState) (*tls.SessionState, error) {
+	c, err := a.ticketCipher()
+	if err != nil {
+		return nil, nil // 票证器不可用时一律不恢复，退回完整握手
+	}
+	plain, err := c.open(identity)
+	if err != nil {
+		return nil, nil // 解密失败（篡改/旧密钥）一律不恢复，但不断开连接
+	}
+	ss, err := tls.ParseSessionState(plain)
+	if err != nil {
+		return nil, nil
+	}
+	notAfter, ok := readValidity(ss)
+	if !ok || !time.Now().Add(sessionResumeMargin).Before(notAfter) {
+		return nil, nil // 无有效期信息或证书已过期/临期，不恢复，强制完整握手签发新证书
+	}
+	return ss, nil
 }
 
 // Load 加载 CA 证书与私钥并构建签发能力：explicitPair 为 true 跳过存在性检查。
@@ -144,25 +220,78 @@ func Load(certPath, keyPath string, explicitPair bool) (*tls.Config, *Authority,
 		GetCertificate: authority.GetCertificate,
 		NextProtos:     []string{"http/1.1"},
 		MinVersion:     tls.VersionTLS12,
+		// 会话恢复时联动校验绑定证书：WrapSession 打包票证时写入证书到期时刻，UnwrapSession 恢复前校验其是否仍有效。
+		WrapSession:   authority.wrapSession,
+		UnwrapSession: authority.unwrapSession,
 	}
-	// MITM 按连接 Clone 模板；若不固定会话票证密钥，每个克隆各自随机生成，客户端跨连接会话恢复必然失败。
-	keys, err := sessionTicketKeys()
-	if err != nil {
-		return nil, nil, err
-	}
-	tlsConfig.SetSessionTicketKeys(keys)
 	return tlsConfig, authority, nil
 }
 
-// sessionTicketKeys 生成固定会话票证密钥供所有 MITM 连接共享，实现客户端 TLS 会话跨连接恢复。
-func sessionTicketKeys() ([][32]byte, error) {
-	keys := make([][32]byte, 2)
-	for i := range keys {
-		if _, err := io.ReadFull(rand.Reader, keys[i][:]); err != nil {
-			return nil, err
+// sessionCipher 用进程内 AES-256-GCM 密钥加解密会话票证：WrapSession 的返回值明文过网，必须自行加密并认证。
+type sessionCipher struct {
+	aead cipher.AEAD
+}
+
+func newSessionCipher() (*sessionCipher, error) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, fmt.Errorf("ca: seed session ticket key: %w", err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("ca: init session ticket cipher: %w", err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("ca: init session ticket gcm: %w", err)
+	}
+	return &sessionCipher{aead: aead}, nil
+}
+
+func (c *sessionCipher) seal(plain []byte) ([]byte, error) {
+	nonce := make([]byte, c.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, fmt.Errorf("ca: generate session ticket nonce: %w", err)
+	}
+	return c.aead.Seal(nonce, nonce, plain, nil), nil
+}
+
+func (c *sessionCipher) open(data []byte) ([]byte, error) {
+	ns := c.aead.NonceSize()
+	if len(data) < ns {
+		return nil, errors.New("session ticket too short")
+	}
+	return c.aead.Open(nil, data[:ns], data[ns:], nil)
+}
+
+// setValidity 先移除旧的同名条目再追加，避免会话多次续期后 Extra 无限增长；零值写入 0，表示签发时未取到到期时刻。
+func setValidity(ss *tls.SessionState, notAfter time.Time) {
+	kept := ss.Extra[:0:0]
+	for _, e := range ss.Extra {
+		if !bytes.HasPrefix(e, validityTag) {
+			kept = append(kept, e)
 		}
 	}
-	return keys, nil
+	buf := make([]byte, len(validityTag)+8)
+	copy(buf, validityTag)
+	if !notAfter.IsZero() {
+		binary.BigEndian.PutUint64(buf[len(validityTag):], uint64(notAfter.UnixNano()))
+	}
+	ss.Extra = append(kept, buf)
+}
+
+// readValidity 从 Extra 中读出绑定证书的到期时刻；为 0 表示签发时未取到，视为不可恢复。
+func readValidity(ss *tls.SessionState) (time.Time, bool) {
+	for _, e := range ss.Extra {
+		if bytes.HasPrefix(e, validityTag) && len(e) == len(validityTag)+8 {
+			nanos := int64(binary.BigEndian.Uint64(e[len(validityTag):]))
+			if nanos == 0 {
+				return time.Time{}, false
+			}
+			return time.Unix(0, nanos), true
+		}
+	}
+	return time.Time{}, false
 }
 
 func fileExists(path string) bool {

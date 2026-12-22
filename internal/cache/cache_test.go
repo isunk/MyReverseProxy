@@ -44,19 +44,24 @@ func TestCache_DisabledWhenTTLNonPositive(t *testing.T) {
 	}
 }
 
-func TestCache_CapacityOverflowClears(t *testing.T) {
+func TestCache_CapacityEvictsOldest(t *testing.T) {
 	store := New[string](2, time.Minute)
 	store.Put("a", "1")
+	time.Sleep(time.Millisecond)
 	store.Put("b", "2")
+	time.Sleep(time.Millisecond)
 	store.Put("c", "3")
 	if _, ok := store.Get("a"); ok {
-		t.Fatal("capacity overflow kept an evicted entry")
+		t.Fatal("最老条目应被淘汰")
+	}
+	if _, ok := store.Get("b"); !ok {
+		t.Fatal("较新的条目 b 不应被淘汰")
 	}
 	if _, ok := store.Get("c"); !ok {
-		t.Fatal("newest entry lost after capacity overflow")
+		t.Fatal("最新写入的条目 c 应保留")
 	}
-	if got := store.Size(); got != 1 {
-		t.Fatalf("Size = %d, want 1", got)
+	if got := store.Size(); got != 2 {
+		t.Fatalf("Size = %d, want 2", got)
 	}
 }
 
