@@ -334,7 +334,7 @@ func TestProxy_HTTPRoutingAndPassthrough(t *testing.T) {
 		"        upstream: " + upA.URL + "/v1/\n" +
 		"      - prefix: /api/\n" +
 		"        upstream: " + upB.URL + "\n" +
-		"        host: override.example.com\n"
+		"        headers:\n          request:\n            Host: override.example.com\n"
 	proxyURL, _ := startProxy(t, testutil.ConfigFile(t, "r.yaml", content), nil)
 	client := proxyClient(proxyURL)
 

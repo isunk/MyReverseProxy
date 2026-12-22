@@ -4,7 +4,7 @@
 
 ## 功能
 
-- **自定义反向代理**：匹配规则支持域名（含通配符 `*` / `*.suffix`）、端口与路径前缀，可改写 Host 与请求/响应头，支持短路响应与静态文件托管
+- **自定义反向代理**：匹配规则支持域名（含通配符 `*` / `*.suffix`）、端口与路径前缀；可篡改请求头与 Host、覆写响应头与状态码/响应体，支持短路响应与静态文件托管
 - **HTTPS 解密**：自签 CA 按目标域名动态签发证书，命中域名的 HTTPS 流量解密后路由；其余域名保持端到端加密，内容不可见
 - **SOCKS5 代理**：与 HTTP 代理共用单端口，无认证 CONNECT 字节透传到任意 TCP 目标，UDP ASSOCIATE 中继 UDP 数据报
 - **DNS 代理解析**：上游域名解析支持指定 DNS 服务器，按序故障切换
@@ -18,7 +18,7 @@
 
 - **HTTP**：绝对形式请求取 URL 主机、源形式请求取 Host 头作为目标域名，按域名与路径前缀匹配路由，转发至配置的上游
 - **HTTPS**：客户端以 CONNECT 请求进入，CONNECT 目标即请求域名，按域名是否命中配置分为两种模式：
-    - **MITM（命中域名）**：客户端发来带 SNI 的 TLS ClientHello，代理用自签 CA 现场签发 SAN 为该 SNI 的证书代替目标完成握手，客户端因信任导入的 `ca.crt` 校验通过；代理得到明文 HTTP 后按域名与路径前缀匹配路由，解析上游域名后转发，可改写 Host 与消息头。CA 无需预登记拦截域名，新增域名即签即用；未提供 CA 时命中域名的 CONNECT 返回 502
+    - **MITM（命中域名）**：客户端发来带 SNI 的 TLS ClientHello，代理用自签 CA 现场签发 SAN 为该 SNI 的证书代替目标完成握手，客户端因信任导入的 `ca.crt` 校验通过；代理得到明文 HTTP 后按域名与路径前缀匹配路由，解析上游域名后转发，可篡改 Host 与消息头。CA 无需预登记拦截域名，新增域名即签即用；未提供 CA 时命中域名的 CONNECT 返回 502
     - **tunnel（未命中域名）**：代理与目标建立 TCP 连接并回 200 后，客户端与目标端到端协商 TLS，证书链逐字节原样，代理只搬运字节，内容不可见，无需 CA 参与
 - **SOCKS5**：从连接首字节 `0x05` 区分，无认证 CONNECT 字节透传到任意 TCP 目标、UDP ASSOCIATE 中继 UDP 数据报（绑定本机回环），不查路由表、不做 MITM；详见[流量处理与协议兼容性](#流量处理与协议兼容性)
 
@@ -42,7 +42,7 @@ sequenceDiagram
         mrp->>mrp: 按域名与路径前缀匹配路由
         mrp->>DNS: 解析上游域名（结果缓存）
         DNS-->>mrp: 上游地址
-        mrp->>Up: 转发请求（可改写 Host 与消息头）
+        mrp->>Up: 转发请求（篡改请求头/Host，覆写响应）
         Up-->>mrp: HTTP 响应
         mrp-->>App: 加密回传响应
     else tunnel：未命中配置域名
@@ -187,10 +187,10 @@ servers:
     routes:
       - prefix: /v1/
         upstream: https://api.our-server.com/v1/
-        host: api.our-server.com
         headers:
           request:
             Authorization: "Bearer token"
+            Host: api.our-server.com
           response:
             Access-Control-Allow-Origin: "*"
       - prefix: /assets/
@@ -210,15 +210,15 @@ servers:
         upstream: http://127.0.0.1:9000
 ```
 
-- `servers[].domain`：按域名匹配，HTTPS 取 CONNECT 目标主机、HTTP 取 Host 头；支持通配符 `*`（匹配任意域名，含 IP 字面量）与 `*.suffix`（匹配单层子域 `label.suffix`，不匹配裸域与多层子域）。多 server 命中时按 `servers` 声明顺序先声明先生效，通配符与精确域名遵循同一规则
-- `servers[].protocol` / `port`：可选，限定协议与目标端口，省略匹配任意；protocol 仅 `http` / `https`（配置仅支持 HTTP/HTTPS，TCP 隧道与 SOCKS5 字节透传不查路由表、无需配置），port 取值 1-65535
-- `routes[].prefix`：最长路径前缀匹配，以 `/` 开头
-- `routes[].upstream`：上游地址或本地目录（静态托管，目录命中回退 `index.html`）；与 `status` 互斥
-- `routes[].status`：200-599 短路响应，204/304 不得带 `body`
-- `routes[].body`：响应体，默认 `Content-Type: text/plain; charset=utf-8`
-- `routes[].host`：改写转发时的 Host 头；部分上游会校验 Host，此时需将该字段设为目标 Host（如上游域名）
-- `routes[].headers.request` / `.response`：覆盖发往上游的请求头 / 下游返回的响应头
-- `nameservers`：DNS 列表（裸 IP 或 `host:port`），按序故障切换；省略用系统 DNS
+- `servers[].domain`【匹配请求】：域名匹配（HTTPS 取 CONNECT 主机、HTTP 取 Host 头）；支持 `*` / `*.suffix`，多 server 按声明顺序先命中先生效
+- `servers[].protocol` / `port`【匹配请求】：限定协议与端口，省略匹配任意
+- `routes[].prefix`【匹配请求】：路径前缀，以 `/` 开头，最长匹配
+- `routes[].upstream`【篡改请求】：转发目标（URL / `host:port` / 本地目录）；请求改写指向该上游，路径剥去 prefix 拼接
+- `routes[].headers.request`【篡改请求】：篡改请求头（同名覆写）；Host 只能写在此处
+- `routes[].headers.response`【覆写响应】：覆写响应头（同名覆写）
+- `routes[].status`【覆写响应】：覆写状态码，200-599（省略默认 200），204/304 不带 `body`
+- `routes[].body`【覆写响应】：覆写响应体
+- `nameservers`【DNS 解析】：上游 DNS，按序故障切换，省略用系统 DNS
 
 设备上系统 DNS 常不可用，应保留显式 `nameservers`。配置修改自动热加载（轮询变更或 `SIGHUP`）：路由或 `nameservers` 变化时重建转发并清空 DNS 与已签发证书缓存；CA 仅启动时加载一次。
 

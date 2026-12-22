@@ -158,7 +158,7 @@ func (p *Proxy) routeHandler(request *http.Request, protocol string, port int, d
 
 // routeTarget 渲染命中路由的去向供 Debug 日志：status 短路、本地目录或改写后的出站 URL。
 func routeTarget(request *http.Request, targetRoute *route.Route) string {
-	if targetRoute.Status != 0 {
+	if targetRoute.Target == nil {
 		return "status " + strconv.Itoa(targetRoute.Status)
 	}
 	if targetRoute.Target.Root != "" {

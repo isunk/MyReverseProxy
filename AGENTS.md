@@ -9,7 +9,7 @@ mrp 项目代码规范。任何对本仓库的修改都应遵循以下约定。
   - 反例：`trVerify`（缩写）、`transport_verify`（下划线）、`route_table`（下划线）
 - 单词尽量完整，避免缩写：`transport` 不写 `tr`、`entry` 不写 `r`、`server` 不写 `s`。循环局部变量允许使用 `i`、`k`、`v` 等约定单字母，紧邻上下文允许 `r`（request）、`w`（writer）、`c`（conn）。
 - 类型名大驼峰导出或小驼峰非导出（如 `route.Table`、`route.Entry`、`route.HeaderRewrite`、`cache.Cache`、`frontend.StatusRecorder`、`frontend.BufferedConn`、`dns.Resolver`、`ca.Authority`）。
-- **YAML 反射字段**：`gopkg.in/yaml.v3` 要求结构体字段导出，采用大驼峰，如 `Config.Servers`（键 `servers`）、`Server.Domain`（键 `domain`）、`Route.Prefix`、`Route.Upstream`、`Route.Host`、`Headers.Request`/`Headers.Response`（键 `headers`）。改名须同步验证 `yaml` 键仍与既有配置文件兼容。
+- **YAML 反射字段**：`gopkg.in/yaml.v3` 要求结构体字段导出，采用大驼峰，如 `Config.Servers`（键 `servers`）、`Server.Domain`（键 `domain`）、`Route.Prefix`、`Route.Upstream`、`Headers.Request`/`Headers.Response`（键 `headers`）。改名须同步验证 `yaml` 键仍与既有配置文件兼容。
 - **标准库接口方法**保持其原始拼写，如 `ServeHTTP`、`Accept`、`Close`、`Addr`、`WriteHeader`、`Unwrap`，因为须满足 `http.Handler` / `net.Listener` / `http.ResponseWriter` 等接口。
 - **同一概念只用一个词**：同一概念在包内只用一个词，不混入同义词。如日志级别阈值全用 `level`（`Level`/`ParseLevel`/`Init(level)`/`InfoLevel`/`settings.level`），不混入 `floor`。跨包同一结构模式若承载性质不同则各自用专业词：log 的 `settings`（配置）与 dns 的 `state`（运行态）同为 `atomic.Pointer` 快照目标，性质不同故不同名。
 - **避免多义词与近邻标识符碰撞**：局部变量不得与紧邻代码的同词标识符碰撞。如快照变量 `now` 与同行 `time.Now()` 同词，应改名为 `current`。

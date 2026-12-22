@@ -275,7 +275,7 @@ func TestReload_ConcurrentReloadsConverge(t *testing.T) {
 // 等长改动：轮询靠 size 与 mtime 判断变化，字节数相同也必须靠 mtime 命中
 func TestWatch_SameSizeEditReloads(t *testing.T) {
 	up := recordingServer(t, "upstream")
-	base := "servers:\n  - domain: api.example.com\n    routes:\n      - prefix: /\n        upstream: " + up.URL + "\n        host: "
+	base := "servers:\n  - domain: api.example.com\n    routes:\n      - prefix: /\n        upstream: " + up.URL + "\n        headers:\n          request:\n            Host: "
 	configA := base + "h-one\n"
 	configB := base + "h-two\n"
 	if len(configA) != len(configB) {

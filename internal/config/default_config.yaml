@@ -1,38 +1,36 @@
-# mrp 反向代理路由配置
+# mrp 反向代理路由配置（仅 HTTP/HTTPS 反向代理；CONNECT 隧道与 SOCKS5 字节透传不经路由表）
 #
-# 仅支持 HTTP/HTTPS 反向代理（protocol 只允许 http/https），不提供 TCP/UDP 端口转发；
-# CONNECT 隧道与 SOCKS5 字节透传不经路由表、无需在配置中声明。
+# 字段分三类：匹配请求 / 篡改请求 / 覆写响应。
 #
 # servers:
-#   - domain: api.target-app.com # （必填）域名
-#     protocol: https # （可选）协议，仅 http 或 https，省略匹配任意；TCP 隧道与 SOCKS5 不经路由表，无需配置
-#     port: 443 # （可选）端口，1-65535，省略匹配任意；限定端口可避免非 HTTPS 流量误入 MITM
+#   - domain: api.target-app.com   # 【匹配请求】域名，支持 * 与 *.suffix 通配
+#     protocol: https              # 【匹配请求】http/https，省略匹配任意
+#     port: 443                    # 【匹配请求】1-65535，省略匹配任意
 #     routes:
-#       - prefix: /v1/ # （必填）路径前缀，以 / 开头，最长匹配
-#         upstream: https://api.our-server.com/v1/ # （可选）上游地址或本地目录，与 status 互斥
-#         host: api.our-server.com # （可选）改写转发 Host 头；部分上游会校验 Host，此时需将该字段设为目标 Host（如上游域名）
+#       - prefix: /v1/             # 【匹配请求】路径前缀，以 / 开头，最长匹配
+#         upstream: https://api.our-server.com/v1/   # 【篡改请求】转发目标（URL/host:port/本地目录），请求改写指向该上游
 #         headers:
-#           request: # （可选）改写发往上游的请求头
+#           request:               # 【篡改请求】篡改请求头（同名覆写）
 #             Authorization: "Bearer token"
-#           response: # （可选）覆盖下游返回的响应头
+#             Host: api.our-server.com   # 【篡改请求】篡改 Host（特殊头，仅此处生效）
+#           response:              # 【覆写响应】覆写响应头（同名覆写）
 #             Access-Control-Allow-Origin: "*"
 #             Access-Control-Allow-Methods: "GET, POST, OPTIONS"
 #       - prefix: /health
-#         status: 200 # （可选）短路状态码，200-599，与 upstream 互斥
-#         body: OK # （可选）status 的响应体
+#         status: 200              # 【覆写响应】覆写状态码，200-599，省略默认 200
+#         body: OK                 # 【覆写响应】覆写响应体
 #       - prefix: /assets/
-#         upstream: ./dist
+#         upstream: ./dist         # 【篡改请求】本地静态目录
 #       - prefix: /
-#         upstream: 192.168.1.50:8080
-#   - domain: "*.target-app.com" # 前缀通配符，匹配指定 3 级域名下的所有 4 级子域名
+#         upstream: 192.168.1.50:8080   # 【篡改请求】简写按 http 转发
+#   - domain: "*.target-app.com"   # 【匹配请求】匹配单层子域
 #     routes:
 #       - prefix: /
 #         upstream: http://127.0.0.1:9000
-#   - domain: "*" # 通配符，匹配任意域名；无 routes 时 CONNECT 强制走 MITM 而非隧道，配合 --capture 将解密后的 HTTP 记录为 HAR
-# nameservers: # （可选）DNS 列表，裸 IP 或 host:port，按序故障切换，默认按系统 DNS 解析
+#   - domain: "*"                  # 【匹配请求】匹配任意域名
+# nameservers:                     # 【DNS 解析】上游 DNS，省略用系统 DNS
 #   - "114.114.114.114"
 #   - "223.5.5.5"
-#   - "[2001:4860:4860::8888]:5353"
 
 servers: []
 nameservers:

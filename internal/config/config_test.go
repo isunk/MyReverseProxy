@@ -224,7 +224,7 @@ func TestLoadTable_WildcardDuplicateServerEntry(t *testing.T) {
 
 func TestLoadTable_TrimsWhitespace(t *testing.T) {
 	path := testutil.ConfigFile(t, "r.yaml",
-		"servers:\n  - domain: \" api.example.com \"\n    routes:\n      - prefix: \" /v1/ \"\n        upstream: \" http://up-a \"\n        host: \" up-a.example.com \"\n")
+		"servers:\n  - domain: \" api.example.com \"\n    routes:\n      - prefix: \" /v1/ \"\n        upstream: \" http://up-a \"\n")
 	table, _, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -235,9 +235,6 @@ func TestLoadTable_TrimsWhitespace(t *testing.T) {
 	picked, ok := table.Pick("", 0, "api.example.com", "/v1/x")
 	if !ok || picked.Prefix != "/v1/" {
 		t.Fatalf("prefix should be trimmed: got %+v ok=%v", picked, ok)
-	}
-	if picked.Host != "up-a.example.com" {
-		t.Fatalf("host should be trimmed: got %q", picked.Host)
 	}
 	if picked.Target.URL.Host != "up-a" {
 		t.Fatalf("upstream should be trimmed: got %q", picked.Target.URL.Host)

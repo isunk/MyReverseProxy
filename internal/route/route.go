@@ -15,11 +15,9 @@ const (
 	ProtocolHTTPS = "https"
 )
 
-// Route 一条路径前缀到转发目标的映射；handler 加载配置时构建完毕，运行期只做前缀匹配。
-// Status 非零时短路返回该状态码且 Target 必为 nil，否则 Target 必非空，两者互斥。
+// Route 路由：运行期只做前缀匹配。Target 为 nil 时直接返回 Status/Body，否则转发后按 Status/Body 覆写响应。
 type Route struct {
 	Prefix  string
-	Host    string
 	Headers HeaderRewrite
 	Target  *Target
 	Status  int
@@ -41,7 +39,6 @@ func (r *Route) fingerprint() string {
 		target,
 		strconv.Itoa(r.Status),
 		r.Body,
-		r.Host,
 		headerFingerprint(r.Headers.Request),
 		headerFingerprint(r.Headers.Response),
 	}, "\x00") + "\n"

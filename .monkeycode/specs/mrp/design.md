@@ -84,7 +84,6 @@ servers:
         upstream: https://our-server-a.com/v1/
       - prefix: /
         upstream: http://192.168.1.50:8080
-        host: our-server-b.com
   - domain: cdn.target-app.com
     routes:
       - prefix: /
@@ -102,7 +101,6 @@ type Server struct {
 type Route struct {
     Prefix   string `yaml:"prefix"`
     Upstream string `yaml:"upstream"`
-    Host     string `yaml:"host"`
 }
 ```
 
@@ -122,12 +120,10 @@ classDiagram
     class Route {
         +Prefix string
         +Upstream string
-        +Host string
     }
     class route {
         -prefix string
         -target *url.URL
-        -host string
         -proxy *ReverseProxy
     }
     class routeTable {

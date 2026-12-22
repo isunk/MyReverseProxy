@@ -209,7 +209,7 @@ func TestConnect_IPDomainMITM(t *testing.T) {
 		MinVersion:     tls.VersionTLS12,
 	}
 	configPath := testutil.ConfigFile(t, "r.yaml",
-		"servers:\n  - domain: 127.0.0.1\n    routes:\n      - prefix: /\n        upstream: "+upstream.URL+"\n        host: 127.0.0.1\n")
+		"servers:\n  - domain: 127.0.0.1\n    routes:\n      - prefix: /\n        upstream: "+upstream.URL+"\n        headers:\n          request:\n            Host: 127.0.0.1\n")
 	// 直接构造并注入 authority：startProxy 基建固定传 nil，无法覆盖回退签发路径
 	servers := testNameservers(t)
 	proxy, err := New(configPath, NewTransport(servers.DialContext), tlsConfig, authority, servers)
