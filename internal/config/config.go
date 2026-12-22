@@ -82,10 +82,10 @@ func buildTable(config *Config) (*route.Table, error) {
 		// 剥离 FQDN 尾点，与请求侧 normalizeDomain 对齐：配置 example.org. 与请求域 example.org 视为同一域。
 		name := netutil.NormalizeDomain(strings.TrimSpace(server.Domain))
 		if name == "" {
-			return nil, fmt.Errorf("servers[%d]: 匹配请求参数 domain 必填", i)
+			return nil, fmt.Errorf("servers[%d]: domain is required", i)
 		}
 		if err := validateDomainPattern(name); err != nil {
-			return nil, fmt.Errorf("servers[%d] domain %q: 匹配请求参数 %w", i, server.Domain, err)
+			return nil, fmt.Errorf("servers[%d] domain %q: %w", i, server.Domain, err)
 		}
 		entry, err := buildServerEntry(i, server)
 		if err != nil {
@@ -109,15 +109,15 @@ func validateDomainPattern(name string) error {
 	}
 	if strings.HasPrefix(name, "*.") {
 		if name == "*." {
-			return errors.New(`通配符后缀为空，用 "*" 匹配全部域名`)
+			return errors.New(`suffix is empty, use "*" to match all domains`)
 		}
 		if strings.Contains(name[2:], "*") {
-			return errors.New("匹配请求参数：通配符只能作为首段")
+			return errors.New("wildcard must be the leading label")
 		}
 		return nil
 	}
 	if strings.Contains(name, "*") {
-		return errors.New("匹配请求参数：通配符只能作为首段")
+		return errors.New("wildcard must be the leading label")
 	}
 	return nil
 }
@@ -128,11 +128,11 @@ func buildServerEntry(index int, server Server) (*route.Entry, error) {
 	switch protocol {
 	case "", route.ProtocolHTTP, route.ProtocolHTTPS:
 	default:
-		return nil, fmt.Errorf("servers[%d] domain %q: 匹配请求参数 protocol %q 不支持（仅 http/https）", index, server.Domain, server.Protocol)
+		return nil, fmt.Errorf("servers[%d] domain %q protocol %q is not supported", index, server.Domain, server.Protocol)
 	}
 	port := server.Port
 	if port != 0 && !netutil.ValidPortInt(port) {
-		return nil, fmt.Errorf("servers[%d] domain %q: 匹配请求参数 port %d 须为 1-65535", index, server.Domain, server.Port)
+		return nil, fmt.Errorf("servers[%d] domain %q port %d must be 1-65535", index, server.Domain, server.Port)
 	}
 	return &route.Entry{Protocol: protocol, Port: port}, nil
 }
@@ -146,13 +146,13 @@ func buildRoutes(index int, server Server) ([]*route.Route, error) {
 		upstream := strings.TrimSpace(configured.Upstream)
 		where := fmt.Sprintf("servers[%d] domain %q route[%d]", index, server.Domain, j)
 		if prefix == "" {
-			return nil, fmt.Errorf("%s: 匹配请求参数 prefix 必填", where)
+			return nil, fmt.Errorf("%s: prefix is required", where)
 		}
 		if !strings.HasPrefix(prefix, "/") {
-			return nil, fmt.Errorf("%s: 匹配请求参数 prefix %q 必须以 / 开头", where, prefix)
+			return nil, fmt.Errorf("%s prefix %q must start with /", where, prefix)
 		}
 		if seen[prefix] {
-			return nil, fmt.Errorf("%s: 匹配请求参数 prefix %q 重复", where, prefix)
+			return nil, fmt.Errorf("%s prefix %q is duplicated", where, prefix)
 		}
 		seen[prefix] = true
 		r := &route.Route{
@@ -168,7 +168,7 @@ func buildRoutes(index int, server Server) ([]*route.Route, error) {
 		if upstream != "" {
 			target, err := route.ParseTarget(upstream)
 			if err != nil {
-				return nil, fmt.Errorf("%s prefix %q: 篡改请求参数 upstream %q: %w", where, prefix, upstream, err)
+				return nil, fmt.Errorf("%s prefix %q upstream %q: %w", where, prefix, upstream, err)
 			}
 			r.Target = target
 		} else if r.Status == 0 {
@@ -176,11 +176,11 @@ func buildRoutes(index int, server Server) ([]*route.Route, error) {
 		}
 		// status 取值须为 200-599（仅当设置了 status）。
 		if r.Status != 0 && (r.Status < 200 || r.Status > 599) {
-			return nil, fmt.Errorf("%s prefix %q: 覆写响应参数 status %d 须为 200-599", where, prefix, r.Status)
+			return nil, fmt.Errorf("%s prefix %q status %d must be 200-599", where, prefix, r.Status)
 		}
 		// 204/205/304 按协议不得携带消息体：204/304 Go 服务端会静默丢弃 body，205 会实际发送，配置了均无效。
 		if r.Body != "" && (r.Status == 204 || r.Status == 205 || r.Status == 304) {
-			return nil, fmt.Errorf("%s prefix %q: 覆写响应参数 status %d 不得携带 body", where, prefix, r.Status)
+			return nil, fmt.Errorf("%s prefix %q status %d must not carry a body", where, prefix, r.Status)
 		}
 		entries = append(entries, r)
 	}
