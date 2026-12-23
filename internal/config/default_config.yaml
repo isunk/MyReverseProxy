@@ -30,7 +30,7 @@
 #         upstream: http://127.0.0.1:9000
 #   - domain: "*"                  # 【匹配请求】匹配任意域名
 # hosts:                           # 【DNS 解析】静态域名→IP，优先于 nameservers；键支持 * 与 *.suffix 通配，值可为单个 IP 或 IP 列表
-#   lfcontentcenterdev.hwcloudtest.cn: 10.20.30.40
+#   backend.example.com: 10.20.30.40
 #   "*.inner.example.com":
 #     - 10.0.0.5
 #     - 10.0.0.6

@@ -179,7 +179,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
 ```yaml
 # 静态域名解析，优先于 nameservers；删除本字段不启用
 hosts:
-  lfcontentcenterdev.hwcloudtest.cn: 10.20.30.40
+  backend.example.com: 10.20.30.40
   "*.inner.example.com":
     - 10.0.0.5
     - 10.0.0.6
