@@ -37,7 +37,7 @@ func TestHosts_ExactMultiIP(t *testing.T) {
 	}
 }
 
-// 通配优先级：精确 > 最长 *.suffix > 更短 *.suffix > *；*.suffix 匹配任意层级子域。
+// 通配优先级：精确 > 最长 *.suffix > 更短 *.suffix > *；*.suffix 匹配单层子域（与 servers[].domain 一致）。
 func TestHosts_WildcardAndPriority(t *testing.T) {
 	r := newHostsTestResolver(t)
 	if _, err := r.UpdateHosts(map[string][]string{
@@ -50,8 +50,9 @@ func TestHosts_WildcardAndPriority(t *testing.T) {
 	}
 	cases := map[string]string{
 		"exact.test.com": "10.0.0.7:80", // 精确优先
-		"x.b.test.com":   "10.0.0.8:80", // 最长后缀 *.b.test.com
-		"a.b.c.test.com": "10.0.0.9:80", // *.test.com 任意层级
+		"a.test.com":     "10.0.0.9:80", // *.test.com 单层子域
+		"a.b.test.com":   "10.0.0.8:80", // 最长后缀 *.b.test.com（单层标签 a）
+		"a.b.c.test.com": "10.0.0.1:80", // 多层级不命中任何 *.suffix → 兜底 *
 		"other.org":      "10.0.0.1:80", // 兜底 *
 	}
 	for host, want := range cases {

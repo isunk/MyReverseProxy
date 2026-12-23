@@ -224,7 +224,7 @@ servers:
 - `routes[].headers.response`【覆写响应】：覆写响应头（同名覆写）
 - `routes[].status`【覆写响应】：覆写状态码，200-599（省略默认 200），204/304 不带 `body`
 - `routes[].body`【覆写响应】：覆写响应体
-- `hosts`【DNS 解析】：静态域名→IP，优先于 `nameservers`；键支持 `*` 与 `*.suffix`（任意层级子域）通配，值可为单个 IP 或 IP 列表
+- `hosts`【DNS 解析】：静态域名→IP，优先于 `nameservers`；键支持 `*` 与 `*.suffix`（单层子域）通配，值可为单个 IP 或 IP 列表
 - `nameservers`【DNS 解析】：上游 DNS，按序故障切换，省略用系统 DNS
 
 设备上系统 DNS 常不可用，应保留显式 `nameservers`。配置修改自动热加载（轮询变更或 `SIGHUP`）：路由、`hosts` 或 `nameservers` 变化时重建转发并清空 DNS 与已签发证书缓存；CA 仅启动时加载一次。

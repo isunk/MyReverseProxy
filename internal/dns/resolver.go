@@ -44,7 +44,7 @@ type state struct {
 	resolvers []*net.Resolver
 }
 
-// hostsTable 静态域名解析表：精确、*.suffix（任意层级）通配、* 兜底；后缀越长越优先。
+// hostsTable 静态域名解析表：精确、*.suffix（单层子域）通配、* 兜底；后缀越长越优先。
 type hostsTable struct {
 	exact    map[string][]string
 	wildcard []wildcardHost
@@ -80,7 +80,8 @@ func (t *hostsTable) lookup(host string) ([]string, bool) {
 		return ips, true
 	}
 	for _, w := range t.wildcard {
-		if strings.HasSuffix(host, "."+w.suffix) {
+		label, ok := strings.CutSuffix(host, "."+w.suffix)
+		if ok && label != "" && !strings.Contains(label, ".") {
 			return w.ips, true
 		}
 	}
