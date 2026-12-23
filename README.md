@@ -134,7 +134,7 @@ mrp 在同一个监听端口按「入口 → 判据 → 处置方式」归类，
 - **TCP 命中陷阱**：CONNECT 到任意端口时，若目标域名登记了 `servers`（未限定 `port`），会被当作 HTTPS 走 MITM，非 TLS 的纯 TCP 协议会因 TLS 握手失败。解法：给该 server 加 `port: 443`（或实际 HTTPS 端口），使非该端口的 CONNECT 走隧道；纯 TCP 协议应确保其目标域名不登记在 `servers`。
 - **SOCKS5**：与 HTTP 共用端口、从首字节 `0x05` 区分，无认证 CONNECT 字节透传、UDP ASSOCIATE 中继 UDP（中继 socket 绑定 `127.0.0.1` 临时端口，仅本机客户端可达），不查路由表、不 MITM；BIND 返回命令不支持（`0x07`）；IP 直连按 IP 拨号、不经域名解析；UDP ASSOCIATE 的 FRAG 非零数据报丢弃，会话空闲 30s 自动释放。
 - **UDP 中继**：SOCKS5 UDP ASSOCIATE 按数据报原样搬运，不解析内容、无需 CA；QUIC/HTTP/3、UDP DNS 等未匹配规则的 UDP 仍直连出口；QUIC 不通时客户端回退 TCP 的 HTTP/1.1 / HTTP/2，再按上表处理。
-- **仅 HTTP/HTTPS 配置**：配置只支持 `servers`（http/https 反向代理）与 `nameservers`，不提供 TCP/UDP 端口转发（无 `forwards` 段）；CONNECT 隧道与 SOCKS5 字节透传是运行时能力，不经路由表、无需配置。
+- **仅 HTTP/HTTPS 配置**：配置只支持 `servers`（http/https 反向代理）、`hosts`（静态域名解析）与 `nameservers`，不提供 TCP/UDP 端口转发（无 `forwards` 段）；CONNECT 隧道与 SOCKS5 字节透传是运行时能力，不经路由表、无需配置。
 
 ## 使用流程
 
@@ -177,6 +177,12 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
 首次运行自动创建 `mrp.yaml`（含注释模板）。
 
 ```yaml
+# 静态域名解析，优先于 nameservers；删除本字段不启用
+hosts:
+  lfcontentcenterdev.hwcloudtest.cn: 10.20.30.40
+  "*.inner.example.com":
+    - 10.0.0.5
+    - 10.0.0.6
 # 上游域名解析用 DNS；删除本字段按系统默认解析
 nameservers:
   - "114.114.114.114"
@@ -218,9 +224,10 @@ servers:
 - `routes[].headers.response`【覆写响应】：覆写响应头（同名覆写）
 - `routes[].status`【覆写响应】：覆写状态码，200-599（省略默认 200），204/304 不带 `body`
 - `routes[].body`【覆写响应】：覆写响应体
+- `hosts`【DNS 解析】：静态域名→IP，优先于 `nameservers`；键支持 `*` 与 `*.suffix`（任意层级子域）通配，值可为单个 IP 或 IP 列表
 - `nameservers`【DNS 解析】：上游 DNS，按序故障切换，省略用系统 DNS
 
-设备上系统 DNS 常不可用，应保留显式 `nameservers`。配置修改自动热加载（轮询变更或 `SIGHUP`）：路由或 `nameservers` 变化时重建转发并清空 DNS 与已签发证书缓存；CA 仅启动时加载一次。
+设备上系统 DNS 常不可用，应保留显式 `nameservers`。配置修改自动热加载（轮询变更或 `SIGHUP`）：路由、`hosts` 或 `nameservers` 变化时重建转发并清空 DNS 与已签发证书缓存；CA 仅启动时加载一次。
 
 ### 3. 启动
 

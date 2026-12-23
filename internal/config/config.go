@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 
@@ -14,10 +15,37 @@ import (
 	"mrp/internal/route"
 )
 
-// Config 顶层配置：Servers 为按域名分组的虚拟服务器，Nameservers 为上游域名解析用的 DNS 服务器。
+// Config 顶层配置：Servers 虚拟服务器，Hosts 静态域名解析，Nameservers 上游 DNS。
 type Config struct {
-	Servers     []Server `yaml:"servers"`
-	Nameservers []string `yaml:"nameservers"`
+	Servers     []Server           `yaml:"servers"`
+	Hosts       map[string]HostIPs `yaml:"hosts"`
+	Nameservers []string           `yaml:"nameservers"`
+}
+
+// HostIPs 允许 hosts 值写成单个 IP 字符串或 IP 列表。
+type HostIPs []string
+
+func (h *HostIPs) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		var s string
+		if err := value.Decode(&s); err != nil {
+			return err
+		}
+		*h = HostIPs{s}
+		return nil
+	}
+	var list []string
+	if err := value.Decode(&list); err != nil {
+		return err
+	}
+	*h = HostIPs(list)
+	return nil
+}
+
+// ResolverConfig 上游解析配置：DNS 服务器与静态 hosts 映射。
+type ResolverConfig struct {
+	Nameservers []string
+	Hosts       map[string][]string
 }
 
 // Server 一个虚拟服务器及其路由条目；protocol 与 port 省略时匹配任意取值。
@@ -43,21 +71,25 @@ type Headers struct {
 	Response map[string]string `yaml:"response"`
 }
 
-// Load 读取配置并构建路由表，同时返回配置声明的 DNS 服务器。
-func Load(path string) (*route.Table, []string, error) {
+// Load 读取配置，构建路由表并返回上游解析配置（DNS 服务器与静态 hosts）。
+func Load(path string) (*route.Table, ResolverConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read config: %w", err)
+		return nil, ResolverConfig{}, fmt.Errorf("read config: %w", err)
 	}
 	config, err := Parse(data)
 	if err != nil {
-		return nil, nil, err
+		return nil, ResolverConfig{}, err
 	}
 	table, err := buildTable(config)
 	if err != nil {
-		return nil, nil, err
+		return nil, ResolverConfig{}, err
 	}
-	return table, config.Nameservers, nil
+	hosts, err := buildHosts(config.Hosts)
+	if err != nil {
+		return nil, ResolverConfig{}, err
+	}
+	return table, ResolverConfig{Nameservers: config.Nameservers, Hosts: hosts}, nil
 }
 
 // Parse 解析 YAML 配置；开启 KnownFields，未知字段直接报错以免配置写错被静默忽略。
@@ -185,6 +217,39 @@ func buildRoutes(index int, server Server) ([]*route.Route, error) {
 		entries = append(entries, r)
 	}
 	return entries, nil
+}
+
+// buildHosts 归一 hosts：键支持 * 与 *.suffix 通配，值须为合法 IP，返回 pattern -> IP 列表。
+func buildHosts(entries map[string]HostIPs) (map[string][]string, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	hosts := make(map[string][]string, len(entries))
+	for rawPattern, ips := range entries {
+		pattern := netutil.NormalizeDomain(strings.TrimSpace(rawPattern))
+		if pattern == "" {
+			return nil, errors.New("hosts: domain key is empty")
+		}
+		if err := validateDomainPattern(pattern); err != nil {
+			return nil, fmt.Errorf("hosts %q: %w", rawPattern, err)
+		}
+		if _, dup := hosts[pattern]; dup {
+			return nil, fmt.Errorf("hosts %q: duplicated after normalization", rawPattern)
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("hosts %q: at least one ip is required", rawPattern)
+		}
+		normalized := make([]string, len(ips))
+		for i, raw := range ips {
+			ip := net.ParseIP(strings.TrimSpace(raw))
+			if ip == nil {
+				return nil, fmt.Errorf("hosts %q: %q is not an ip address", rawPattern, raw)
+			}
+			normalized[i] = ip.String()
+		}
+		hosts[pattern] = normalized
+	}
+	return hosts, nil
 }
 
 // Ensure 在配置文件不存在时写入默认配置，已存在则不改动。

@@ -98,17 +98,21 @@ func passthroughURL(inbound *http.Request) *url.URL {
 func (p *Proxy) reload() error {
 	p.reloadMu.Lock()
 	defer p.reloadMu.Unlock()
-	table, nameservers, err := config.Load(p.configPath)
+	table, resolverConfig, err := config.Load(p.configPath)
 	if err != nil {
 		return err
 	}
 	current := p.table.Load()
 	routesChanged := current == nil || current.Fingerprint() != table.Fingerprint()
-	nameserversChanged, err := p.nameservers.Update(nameservers)
+	nameserversChanged, err := p.nameservers.Update(resolverConfig.Nameservers)
 	if err != nil {
 		return err
 	}
-	if !routesChanged && !nameserversChanged {
+	hostsChanged, err := p.nameservers.UpdateHosts(resolverConfig.Hosts)
+	if err != nil {
+		return err
+	}
+	if !routesChanged && !nameserversChanged && !hostsChanged {
 		log.Debug("config unchanged")
 		return nil
 	}

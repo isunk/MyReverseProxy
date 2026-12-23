@@ -34,6 +34,7 @@ type Resolver struct {
 	tcpDialer      *net.Dialer
 	system         *net.Resolver
 	cache          *cache.Cache[[]string]
+	hosts          atomic.Pointer[hostsTable]
 
 	inflight singleflight.Group[[]string] // 合并同域并发解析：TTL 过期瞬间多个请求只发一次 DNS 查询
 }
@@ -41,6 +42,82 @@ type Resolver struct {
 type state struct {
 	addresses []string
 	resolvers []*net.Resolver
+}
+
+// hostsTable 静态域名解析表：精确、*.suffix（任意层级）通配、* 兜底；后缀越长越优先。
+type hostsTable struct {
+	exact    map[string][]string
+	wildcard []wildcardHost
+	catchAll []string
+}
+
+type wildcardHost struct {
+	suffix string
+	ips    []string
+}
+
+func buildHostsTable(hosts map[string][]string) *hostsTable {
+	t := &hostsTable{exact: make(map[string][]string, len(hosts))}
+	for pattern, ips := range hosts {
+		switch {
+		case pattern == "*":
+			t.catchAll = ips
+		case strings.HasPrefix(pattern, "*."):
+			t.wildcard = append(t.wildcard, wildcardHost{suffix: pattern[2:], ips: ips})
+		default:
+			t.exact[pattern] = ips
+		}
+	}
+	slices.SortStableFunc(t.wildcard, func(a, b wildcardHost) int { return len(b.suffix) - len(a.suffix) })
+	return t
+}
+
+func (t *hostsTable) lookup(host string) ([]string, bool) {
+	if t == nil {
+		return nil, false
+	}
+	if ips, ok := t.exact[host]; ok {
+		return ips, true
+	}
+	for _, w := range t.wildcard {
+		if strings.HasSuffix(host, "."+w.suffix) {
+			return w.ips, true
+		}
+	}
+	if t.catchAll != nil {
+		return t.catchAll, true
+	}
+	return nil, false
+}
+
+func hostsSignature(t *hostsTable) string {
+	if t == nil {
+		return ""
+	}
+	var b strings.Builder
+	keys := make([]string, 0, len(t.exact))
+	for k := range t.exact {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte(':')
+		b.WriteString(strings.Join(t.exact[k], ","))
+		b.WriteByte(';')
+	}
+	for _, w := range t.wildcard {
+		b.WriteString("*.")
+		b.WriteString(w.suffix)
+		b.WriteByte(':')
+		b.WriteString(strings.Join(w.ips, ","))
+		b.WriteByte(';')
+	}
+	if t.catchAll != nil {
+		b.WriteString("*:")
+		b.WriteString(strings.Join(t.catchAll, ","))
+	}
+	return b.String()
 }
 
 func New(attemptTimeout, ttl time.Duration, entries []string) (*Resolver, error) {
@@ -56,6 +133,7 @@ func New(attemptTimeout, ttl time.Duration, entries []string) (*Resolver, error)
 		system:         &net.Resolver{PreferGo: true},
 		cache:          cache.New[[]string](maxCached, ttl),
 	}
+	set.hosts.Store(buildHostsTable(nil))
 	set.current.Store(&state{addresses: addresses, resolvers: set.buildResolvers(addresses)})
 	return set, nil
 }
@@ -74,6 +152,17 @@ func (r *Resolver) Update(entries []string) (bool, error) {
 	r.cache.Clear()
 	// 变化详情用 Debug 级：启动时 main 已打 Info 级 nameservers 日志，热加载由上层总日志覆盖。
 	log.Debug("nameservers updated addresses=%s", describeAddresses(addresses))
+	return true, nil
+}
+
+// UpdateHosts 替换静态 hosts 映射，返回是否变化；hosts 在缓存与 DNS 之前生效，无需清缓存。
+func (r *Resolver) UpdateHosts(hosts map[string][]string) (bool, error) {
+	next := buildHostsTable(hosts)
+	if hostsSignature(r.hosts.Load()) == hostsSignature(next) {
+		return false, nil
+	}
+	r.hosts.Store(next)
+	log.Debug("hosts updated entries=%d", len(hosts))
 	return true, nil
 }
 
@@ -145,6 +234,9 @@ func (r *Resolver) connect(ctx context.Context, network, address string) (net.Co
 
 // lookup 未命中缓存则合并同域并发解析（首个请求发起 DNS 查询，其余等待同一结果）并写入缓存。
 func (r *Resolver) lookup(ctx context.Context, host, port string) (targets []string, fromCache bool, err error) {
+	if ips, ok := r.hostsFor(host); ok {
+		return joinHostPorts(ips, port), false, nil
+	}
 	key := net.JoinHostPort(host, port)
 	if cached, ok := r.cache.Get(key); ok {
 		return cached, true, nil
@@ -169,6 +261,20 @@ func (r *Resolver) lookup(ctx context.Context, host, port string) (targets []str
 	}
 	r.cache.Put(key, targets)
 	return targets, false, nil
+}
+
+// hostsFor 命中静态 hosts 时返回其 IP 列表（键大小写不敏感、去尾点）。
+func (r *Resolver) hostsFor(host string) ([]string, bool) {
+	return r.hosts.Load().lookup(netutil.NormalizeDomain(host))
+}
+
+// joinHostPorts 把 IP 列表拼成 host:port 候选。
+func joinHostPorts(ips []string, port string) []string {
+	targets := make([]string, len(ips))
+	for i, ip := range ips {
+		targets[i] = net.JoinHostPort(ip, port)
+	}
+	return targets
 }
 
 // dropCached 丢弃缓存的解析结果，缓存地址全部连不上时调用以触发立即重解析。

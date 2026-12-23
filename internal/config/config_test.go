@@ -298,7 +298,7 @@ func TestEnsureConfig_CreatesMissingFile(t *testing.T) {
 }
 
 func TestDefaultConfig_Parses(t *testing.T) {
-	table, nameservers, err := Load(testutil.ConfigFile(t, "default.yaml", string(defaultConfig)))
+	table, resolverConfig, err := Load(testutil.ConfigFile(t, "default.yaml", string(defaultConfig)))
 	if err != nil {
 		t.Fatalf("Load(defaultConfig): %v", err)
 	}
@@ -307,8 +307,8 @@ func TestDefaultConfig_Parses(t *testing.T) {
 	}
 	// 模板默认自带两组公共 DNS；代码不内置默认，删除该字段后按系统默认 DNS 解析
 	want := []string{"114.114.114.114", "8.8.8.8"}
-	if !slices.Equal(nameservers, want) {
-		t.Fatalf("default nameservers = %v, want %v", nameservers, want)
+	if !slices.Equal(resolverConfig.Nameservers, want) {
+		t.Fatalf("default nameservers = %v, want %v", resolverConfig.Nameservers, want)
 	}
 }
 
