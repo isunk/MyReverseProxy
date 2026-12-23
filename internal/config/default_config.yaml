@@ -31,7 +31,9 @@
 #   - domain: "*"                  # 【匹配请求】匹配任意域名
 # hosts:                           # 【DNS 解析】静态域名→IP，优先于 nameservers；键支持 * 与 *.suffix 通配，值可为单个 IP 或 IP 列表
 #   lfcontentcenterdev.hwcloudtest.cn: 10.20.30.40
-#   "*.inner.example.com": [10.0.0.5, 10.0.0.6]
+#   "*.inner.example.com":
+#     - 10.0.0.5
+#     - 10.0.0.6
 # nameservers:                     # 【DNS 解析】DNS 列表（裸 IP 或 host:port），按序故障切换，默认按系统 DNS 解析
 #   - "114.114.114.114"
 #   - "223.5.5.5"

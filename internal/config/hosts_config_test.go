@@ -40,3 +40,15 @@ func TestLoadHostsNormalizesKey(t *testing.T) {
 		t.Fatalf("normalized key missing, got %v", resolverConfig.Hosts)
 	}
 }
+
+// hosts 值也支持行内 flow 列表写法 [ip, ip]，与块列表等价。
+func TestLoadHostsInlineList(t *testing.T) {
+	content := "servers: []\nhosts:\n  \"*.flow.test.com\": [10.0.0.5, 10.0.0.6]\n"
+	_, resolverConfig, err := Load(testutil.ConfigFile(t, "hosts-inline.yaml", content))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := resolverConfig.Hosts["*.flow.test.com"]; len(got) != 2 || got[0] != "10.0.0.5" || got[1] != "10.0.0.6" {
+		t.Fatalf("inline list = %v, want [10.0.0.5 10.0.0.6]", got)
+	}
+}
