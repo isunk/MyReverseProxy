@@ -71,10 +71,20 @@ func (p *Proxy) serveConnect(client net.Conn, protocol string, port int, domain 
 	_ = tlsConn.SetDeadline(time.Now().Add(mitmHandshakeTimeout))
 	if err := tlsConn.Handshake(); err != nil {
 		var opErr *net.OpError
-		if errors.As(err, &opErr) && opErr.Op == "remote error" && untrustedCAAlerts[opErr.Err.Error()] {
-			log.Warn("mitm handshake failed domain=%s port=%d reason=client does not trust proxy ca certificate hint=install and trust the ca certificate err=%v", domain, port, err)
+		remoteAlert := errors.As(err, &opErr) && opErr.Op == "remote error"
+		now := time.Now()
+		if p.authority != nil {
+			if nb, na, ok := p.authority.CertValidity(domain); ok {
+				log.Warn("mitm handshake failed domain=%s port=%d server_now=%s cert_not_before=%s cert_not_after=%s cert_now_valid=%v remote_alert=%v err=%v",
+					domain, port, now.UTC().Format(time.RFC3339), nb.UTC().Format(time.RFC3339), na.UTC().Format(time.RFC3339), !now.Before(nb) && now.Before(na), remoteAlert, err)
+			} else {
+				log.Warn("mitm handshake failed domain=%s port=%d server_now=%s cert=unknown remote_alert=%v err=%v", domain, port, now.UTC().Format(time.RFC3339), remoteAlert, err)
+			}
 		} else {
 			log.Warn("mitm handshake failed domain=%s port=%d err=%v", domain, port, err)
+		}
+		if remoteAlert && untrustedCAAlerts[opErr.Err.Error()] {
+			log.Warn("mitm handshake hint domain=%s: 客户端拒绝服务端证书，对照上面 cert_not_before/after 与 server_now 判断——叶子证书过期 / 设备(浏览器)时钟偏差 / 不信任代理 CA 或证书固定(pinning)", domain)
 		}
 		tlsConn.Close()
 		return false

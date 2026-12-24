@@ -26,12 +26,26 @@ import (
 	"mrp/internal/singleflight"
 )
 
-const (
-	certTTL             = 24 * time.Hour
-	certRenewBefore     = time.Hour // 缓存比证书提前 1 小时到期，留出续签余量，避免发出临近或刚过期的证书
-	maxCachedCerts      = 512
-	sessionResumeMargin = 5 * time.Minute // 恢复会话时，若绑定证书已过期或距过期不足此余量，则不再恢复
+const maxCachedCerts = 512
+
+var (
+	// certTTL 证书有效期。默认 2 分钟（临时测试值，便于快速触发证书过期问题）；生产用 MRP_CERT_TTL=24h 覆盖。
+	certTTL = 2 * time.Minute
+	// certRenewBefore 缓存比证书提前续签的余量（证书有效期 1/12）：24h→2h，2min→10s。
+	certRenewBefore = certTTL / 12
+	// sessionResumeMargin 恢复会话时要求证书剩余有效期的最小余量（证书有效期 1/12）：24h→2h，2min→10s。
+	sessionResumeMargin = certTTL / 12
 )
+
+func init() {
+	if v := os.Getenv("MRP_CERT_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			certTTL = d
+			certRenewBefore = d / 12
+			sessionResumeMargin = d / 12
+		}
+	}
+}
 
 var serialLimit = new(big.Int).Lsh(big.NewInt(1), 128)
 
