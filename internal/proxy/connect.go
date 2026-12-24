@@ -82,15 +82,12 @@ func (p *Proxy) serveConnect(client net.Conn, protocol string, port int, domain 
 		if ok {
 			nbStr, naStr = nb.UTC().Format(time.RFC3339), na.UTC().Format(time.RFC3339)
 		}
-		log.Warn("mitm handshake failed domain=%s port=%d server_now=%s cert_not_before=%s cert_not_after=%s cert_now_valid=%v remote_alert=%v err=%v",
-			domain, port, now.UTC().Format(time.RFC3339), nbStr, naStr, certValid, remoteAlert, err)
-		// 客户端明确拒绝服务端证书：证书仍有效多为未信任 CA/固定证书；证书已过期/未生效则核对时钟与证书有效期
 		if remoteAlert && untrustedCAAlerts[opErr.Err.Error()] {
-			if certValid {
-				log.Warn("mitm handshake failed domain=%s port=%d reason=client does not trust proxy ca certificate hint=install and trust the ca certificate err=%v", domain, port, err)
-			} else {
-				log.Warn("mitm handshake failed domain=%s port=%d reason=served certificate not valid at server time hint=check device/browser clock and certificate validity cert_not_before=%s cert_not_after=%s server_now=%s err=%v", domain, port, nbStr, naStr, now.UTC().Format(time.RFC3339), err)
-			}
+			log.Warn("mitm handshake failed domain=%s port=%d server_now=%s cert_not_before=%s cert_not_after=%s cert_now_valid=%v reason=client does not trust proxy ca certificate hint=install and trust the ca certificate err=%v",
+				domain, port, now.UTC().Format(time.RFC3339), nbStr, naStr, certValid, err)
+		} else {
+			log.Warn("mitm handshake failed domain=%s port=%d server_now=%s cert_not_before=%s cert_not_after=%s cert_now_valid=%v err=%v",
+				domain, port, now.UTC().Format(time.RFC3339), nbStr, naStr, certValid, err)
 		}
 		tlsConn.Close()
 		return false
