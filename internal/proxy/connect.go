@@ -71,23 +71,10 @@ func (p *Proxy) serveConnect(client net.Conn, protocol string, port int, domain 
 	_ = tlsConn.SetDeadline(time.Now().Add(mitmHandshakeTimeout))
 	if err := tlsConn.Handshake(); err != nil {
 		var opErr *net.OpError
-		remoteAlert := errors.As(err, &opErr) && opErr.Op == "remote error"
-		now := time.Now()
-		nb, na, ok := time.Time{}, time.Time{}, false
-		if p.authority != nil {
-			nb, na, ok = p.authority.CertValidity(domain)
-		}
-		certValid := ok && !now.Before(nb) && now.Before(na)
-		nbStr, naStr := "unknown", "unknown"
-		if ok {
-			nbStr, naStr = nb.UTC().Format(time.RFC3339), na.UTC().Format(time.RFC3339)
-		}
-		if remoteAlert && untrustedCAAlerts[opErr.Err.Error()] {
-			log.Warn("mitm handshake failed domain=%s port=%d server_now=%s cert_not_before=%s cert_not_after=%s cert_now_valid=%v reason=client does not trust proxy ca certificate hint=install and trust the ca certificate err=%v",
-				domain, port, now.UTC().Format(time.RFC3339), nbStr, naStr, certValid, err)
+		if errors.As(err, &opErr) && opErr.Op == "remote error" && untrustedCAAlerts[opErr.Err.Error()] {
+			log.Warn("mitm handshake failed domain=%s port=%d reason=client does not trust proxy ca certificate hint=install and trust the ca certificate err=%v", domain, port, err)
 		} else {
-			log.Warn("mitm handshake failed domain=%s port=%d server_now=%s cert_not_before=%s cert_not_after=%s cert_now_valid=%v err=%v",
-				domain, port, now.UTC().Format(time.RFC3339), nbStr, naStr, certValid, err)
+			log.Warn("mitm handshake failed domain=%s port=%d err=%v", domain, port, err)
 		}
 		tlsConn.Close()
 		return false
