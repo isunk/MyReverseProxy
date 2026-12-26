@@ -167,7 +167,7 @@ func (a *Authority) wrapSession(cs tls.ConnectionState, ss *tls.SessionState) ([
 }
 
 // unwrapSession 解票证并校验绑定证书仍有效：证书过期、临期或无法识别时返回 (nil, nil) 走完整握手，绝不恢复过期证书会话。
-func (a *Authority) unwrapSession(identity []byte, _ tls.ConnectionState) (*tls.SessionState, error) {
+func (a *Authority) unwrapSession(identity []byte, cs tls.ConnectionState) (*tls.SessionState, error) {
 	c, err := a.ticketCipher()
 	if err != nil {
 		return nil, nil // 票证器不可用时一律不恢复，退回完整握手
@@ -183,6 +183,12 @@ func (a *Authority) unwrapSession(identity []byte, _ tls.ConnectionState) (*tls.
 	notAfter, ok := readValidity(ss)
 	if !ok || !time.Now().Add(sessionResumeMargin).Before(notAfter) {
 		return nil, nil // 无有效期信息或证书已过期/临期，不恢复，强制完整握手签发新证书
+	}
+	// 缓存证书已轮换（NotAfter 与票据绑定值不一致）时不恢复，避免沿用旧证书会话导致过期证书被复用
+	if name := netutil.NormalizeDomain(cs.ServerName); name != "" {
+		if cur, ok := a.certNotAfter(name); ok && !cur.Equal(notAfter) {
+			return nil, nil
+		}
 	}
 	return ss, nil
 }
